@@ -1,0 +1,53 @@
+name: Build APK from ZIP
+
+on:
+  push:
+    paths:
+      - '*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Распаковать ZIP
+        run: |
+          ZIP=$(ls -t *.zip | head -n 1)
+          echo "Используется архив: $ZIP"
+          mkdir -p src
+          unzip -q "$ZIP" -d src
+          SETTINGS=$(find src -name 'settings.gradle*' | head -n 1)
+          [ -n "$SETTINGS" ] || { echo "settings.gradle не найден в архиве"; exit 1; }
+          echo "PROJ=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Сборка
+        working-directory: ${{ env.PROJ }}
+        run: gradle assembleDebug --no-daemon
+
+      - name: Подготовить APK
+        run: |
+          APK=$(find "$PROJ" -path '*outputs/apk/debug/*.apk' | head -n 1)
+          cp "$APK" HotspotVpnRelay.apk
+
+      - name: Выложить APK в Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" HotspotVpnRelay.apk \
+            --title "Build ${{ github.run_number }}" \
+            --notes "APK собран из архива в репозитории"
